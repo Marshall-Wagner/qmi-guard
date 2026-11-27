@@ -1,0 +1,4 @@
+# Store and check out every text file with Linux (LF) line endings. Shell
+# scripts and Makefiles break on the router and in the OpenWrt SDK when they
+# have Windows (CRLF) line endings.
+* text=auto eol=lf

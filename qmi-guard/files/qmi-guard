@@ -1,0 +1,248 @@
+#!/bin/sh
+# qmi-guard - check (and repair) which kernel driver runs the QMI modem.
+#
+# Background (X-WRT 26.10, Nov 2026): Quectel's out-of-tree qmi_wwan_q driver
+# and the in-kernel qmi_wwan driver both match the modem's USB interface, and
+# whichever binds first owns it. When qmi_wwan_q has it, the QMI WAN fails.
+# This tool checks which driver has the modem, switches it to qmi_wwan on
+# demand (fix), and corrects it at boot before the network starts.
+#
+# Usage:
+#   qmi-guard [check]  read-only health report (the default)
+#   qmi-guard fix      take the WAN down, switch to the good driver, bring it back up
+#   qmi-guard boot     used by /etc/init.d/qmi-guard before the network starts
+# Options:
+#   -q, --quiet        print nothing; use the exit code (results still go to the log)
+# Exit codes: 0 healthy, 1 problem found or fix failed, 2 usage error
+
+TAG=qmi-guard
+QUIET=0
+PROBLEMS=0
+WARNINGS=0
+
+# Test hooks only. Leave them unset on the router.
+PROC_MODULES=${QG_PROC_MODULES:-/proc/modules}
+USB_DRIVERS=${QG_USB_DRIVERS:-/sys/bus/usb/drivers}
+MM_INIT=${QG_MM_INIT:-/etc/init.d/modemmanager}
+
+cfg() { uci -q get "qmiguard.main.$1"; }
+
+BAD_MOD=$(cfg bad_module);   : "${BAD_MOD:=qmi_wwan_q}"
+GOOD_MOD=$(cfg good_module); : "${GOOD_MOD:=qmi_wwan}"
+IFACE=$(cfg interface)
+DEV=$(cfg device)
+ADDR_WAIT=$(cfg addr_wait);  : "${ADDR_WAIT:=120}"
+
+# Auto-detect the first network interface using proto 'qmi' and its control device.
+if [ -z "$IFACE" ]; then
+	IFACE=$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='qmi'\$/\1/p" | head -n 1)
+fi
+if [ -z "$DEV" ] && [ -n "$IFACE" ]; then
+	DEV=$(uci -q get "network.$IFACE.device")
+fi
+: "${DEV:=/dev/cdc-wdm0}"
+
+usage() {
+	sed -n '10,16s/^# \{0,1\}//p' "$0"
+}
+
+say()  { [ "$QUIET" = 1 ] || echo "$*"; }
+note() { logger -t "$TAG" "$*"; say "$*"; }
+ok()   { say "  [ OK ] $*"; }
+warn() { WARNINGS=$((WARNINGS + 1)); say "  [WARN] $*"; logger -t "$TAG" "WARN: $*"; }
+fail() { PROBLEMS=$((PROBLEMS + 1)); say "  [FAIL] $*"; logger -t "$TAG" "FAIL: $*"; }
+
+mod_loaded() { grep -q "^$1 " "$PROC_MODULES"; }
+
+# USB interfaces (for example 2-1:1.4) currently bound to a driver
+bound_to() {
+	for e in "$USB_DRIVERS/$1"/*:*; do
+		[ -e "$e" ] && printf '%s ' "${e##*/}"
+	done
+}
+
+dev_present() { [ -c "$DEV" ]; }
+
+iface_up() {
+	[ "$(ifstatus "$IFACE" 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = "true" ]
+}
+
+# Print the WAN IPv4 address. With the qmi proto, netifd may put it on <iface>_4.
+wan_addr() {
+	for i in "$IFACE" "${IFACE}_4"; do
+		a=$(ifstatus "$i" 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+		[ -n "$a" ] && { echo "$a"; return 0; }
+	done
+	return 1
+}
+have_addr() { wan_addr >/dev/null; }
+
+# wait_for SECONDS COMMAND... : retry COMMAND every 2 seconds until it succeeds
+wait_for() {
+	t=$1; shift
+	while [ "$t" -gt 0 ]; do
+		"$@" && return 0
+		sleep 2
+		t=$((t - 2))
+	done
+	"$@"
+}
+
+# OpenWrt's module loader (kmodloader) reads blacklist lines only from
+# /etc/modules.conf. It ignores /etc/modprobe.d and blacklist lines elsewhere.
+blacklist_info() {
+	if grep -qsE "^[[:space:]]*blacklist[[:space:]]+$BAD_MOD([[:space:]]|\$)" /etc/modules.conf; then
+		ok "$BAD_MOD is blacklisted in /etc/modules.conf"
+		return 0
+	fi
+	al=$(grep -lsE "^[[:space:]]*$BAD_MOD([[:space:]]|\$)" /etc/modules.d/* 2>/dev/null | tr '\n' ' ')
+	al=${al% }
+	if [ -n "$al" ]; then
+		warn "$BAD_MOD is set to autoload ($al) and is not blacklisted. Add 'blacklist $BAD_MOD' to /etc/modules.conf (until then, the boot service unloads it)"
+	else
+		ok "$BAD_MOD has no autoload entry"
+	fi
+}
+
+# ModemManager detects the modem again after every driver reload and sets it up
+# through the same control device and network port that netifd's qmi protocol
+# uses. On X-WRT 26.10 that dropped the WAN one second after it connected.
+modemmanager_info() {
+	mm_run=0; mm_boot=0
+	pidof ModemManager >/dev/null 2>&1 && mm_run=1
+	[ -x "$MM_INIT" ] && "$MM_INIT" enabled 2>/dev/null && mm_boot=1
+	if [ "$mm_run" = 0 ] && [ "$mm_boot" = 0 ]; then
+		ok "ModemManager is not running"
+	elif uci -q show network | grep -q "\.proto='modemmanager'\$"; then
+		warn "ModemManager is in use (an interface has proto 'modemmanager'). It can drop the QMI WAN when both manage this modem"
+	elif [ "$mm_run" = 1 ]; then
+		warn "ModemManager is running and can drop the QMI WAN after a driver reload. No interface uses it, so turn it off: $MM_INIT stop; $MM_INIT disable"
+	else
+		warn "ModemManager is set to start at boot, but no interface uses it. Turn that off: $MM_INIT disable"
+	fi
+}
+
+do_check() {
+	say "qmi-guard check - $(date '+%Y-%m-%d %H:%M:%S')"
+	say "  interface: ${IFACE:-(none found)}   control device: $DEV"
+	say "  driver to use: $GOOD_MOD   driver to keep off: $BAD_MOD"
+	say ""
+
+	if mod_loaded "$BAD_MOD"; then fail "$BAD_MOD is loaded"; else ok "$BAD_MOD is not loaded"; fi
+	if mod_loaded "$GOOD_MOD"; then ok "$GOOD_MOD is loaded"; else fail "$GOOD_MOD is not loaded"; fi
+
+	bad_b=$(bound_to "$BAD_MOD");   bad_b=${bad_b% }
+	good_b=$(bound_to "$GOOD_MOD"); good_b=${good_b% }
+	[ -n "$bad_b" ] && fail "modem is claimed by $BAD_MOD (USB interface $bad_b)"
+	if [ -n "$good_b" ]; then
+		ok "modem is bound to $GOOD_MOD (USB interface $good_b)"
+	else
+		fail "no USB interface is bound to $GOOD_MOD (the modem is missing or claimed by another driver)"
+	fi
+
+	if dev_present; then ok "$DEV exists"; else fail "$DEV is missing (no QMI control device)"; fi
+
+	blacklist_info
+	modemmanager_info
+
+	if ! command -v jsonfilter >/dev/null 2>&1; then
+		warn "jsonfilter is not installed, so the interface checks were skipped"
+	elif [ -z "$IFACE" ]; then
+		warn "no network interface with proto 'qmi' found. Set 'option interface' in /etc/config/qmiguard"
+	elif iface_up; then
+		if a=$(wan_addr); then
+			ok "interface $IFACE is up with WAN address $a"
+		else
+			fail "interface $IFACE is up but has no IPv4 address"
+		fi
+	else
+		fail "interface $IFACE is down"
+	fi
+
+	if dev_present && command -v uqmi >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+		ds=$(timeout 10 uqmi -s -d "$DEV" --get-data-status 2>/dev/null)
+		case "$ds" in
+			*'"connected"'*) ok "modem reports data session: connected" ;;
+			*) warn "modem data session: ${ds:-no answer from uqmi}" ;;
+		esac
+	fi
+
+	say ""
+	if [ "$PROBLEMS" -eq 0 ]; then
+		note "RESULT: OK ($WARNINGS warning(s))"
+		return 0
+	fi
+	note "RESULT: $PROBLEMS problem(s), $WARNINGS warning(s). Run 'qmi-guard fix' over SSH from the LAN or on the router's console"
+	return 1
+}
+
+swap_drivers() {
+	if mod_loaded "$BAD_MOD"; then
+		if rmmod "$BAD_MOD" 2>/dev/null; then
+			note "unloaded $BAD_MOD"
+		else
+			note "ERROR: could not unload $BAD_MOD (still in use?)"
+			return 1
+		fi
+	fi
+	# Reload the good driver so it probes the USB interface the bad one released.
+	mod_loaded "$GOOD_MOD" && rmmod "$GOOD_MOD" 2>/dev/null
+	modprobe "$GOOD_MOD" 2>/dev/null || insmod "$GOOD_MOD" 2>/dev/null
+	if mod_loaded "$GOOD_MOD"; then
+		note "loaded $GOOD_MOD"
+	else
+		note "ERROR: could not load $GOOD_MOD"
+		return 1
+	fi
+}
+
+do_fix() {
+	# Keep going if the SSH session drops when the WAN goes down.
+	trap '' HUP
+	note "fix: starting (interface ${IFACE:-none}, device $DEV)"
+	if [ -n "$IFACE" ]; then
+		note "fix: bringing $IFACE down"
+		ifdown "$IFACE"
+		sleep 3
+	fi
+	swap_drivers
+	if wait_for 30 dev_present; then
+		note "fix: $DEV is present"
+	else
+		note "fix: $DEV did not appear within 30 seconds"
+	fi
+	if [ -n "$IFACE" ]; then
+		note "fix: bringing $IFACE up (waiting up to ${ADDR_WAIT}s for an address)"
+		ifup "$IFACE"
+		wait_for "$ADDR_WAIT" have_addr || note "fix: no WAN address after ${ADDR_WAIT}s"
+	fi
+	say ""
+	do_check
+}
+
+do_boot() {
+	QUIET=1
+	if mod_loaded "$BAD_MOD" || ! mod_loaded "$GOOD_MOD"; then
+		note "boot: wrong driver state, correcting it before the network starts"
+		swap_drivers
+	fi
+	# Write the full report to the system log once the modem has had time to connect.
+	( sleep 120; do_check ) </dev/null >/dev/null 2>&1 &
+	return 0
+}
+
+cmd=check
+for arg in "$@"; do
+	case "$arg" in
+		-q|--quiet) QUIET=1 ;;
+		check|fix|boot) cmd=$arg ;;
+		-h|--help|help) usage; exit 0 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+done
+
+case "$cmd" in
+	check) do_check ;;
+	fix)   do_fix ;;
+	boot)  do_boot ;;
+esac

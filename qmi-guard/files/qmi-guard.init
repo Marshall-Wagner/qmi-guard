@@ -1,0 +1,24 @@
+#!/bin/sh /etc/rc.common
+# qmi-guard boot service. Runs before netifd (START=20) so the modem is on the
+# in-kernel qmi_wwan driver before the QMI WAN interface comes up.
+
+START=19
+
+boot() {
+	[ "$(uci -q get qmiguard.main.enabled)" = "0" ] && return 0
+	/usr/sbin/qmi-guard boot
+}
+
+EXTRA_COMMANDS="fix"
+EXTRA_HELP="	fix	Run 'qmi-guard fix' in the background (used by the web interface)"
+
+# A manual "/etc/init.d/qmi-guard start" only prints the read-only report.
+start() {
+	/usr/sbin/qmi-guard check
+}
+
+# Runs detached with no open output, so the web interface's call returns at once
+# and its timeout can't kill the fix halfway. Progress goes to the system log.
+fix() {
+	( /usr/sbin/qmi-guard -q fix ) </dev/null >/dev/null 2>&1 &
+}

@@ -1,0 +1,18 @@
+{
+	"luci-app-qmi-guard": {
+		"description": "Grant access to qmi-guard",
+		"read": {
+			"file": {
+				"/usr/sbin/qmi-guard check": [ "exec" ],
+				"/sbin/logread -e qmi-guard": [ "exec" ]
+			},
+			"uci": [ "qmiguard" ]
+		},
+		"write": {
+			"file": {
+				"/etc/init.d/qmi-guard fix": [ "exec" ]
+			},
+			"uci": [ "qmiguard" ]
+		}
+	}
+}

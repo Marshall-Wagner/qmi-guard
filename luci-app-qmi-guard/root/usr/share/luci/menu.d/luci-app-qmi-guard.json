@@ -1,0 +1,14 @@
+{
+	"admin/network/qmi-guard": {
+		"title": "QMI Guard",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "qmi-guard"
+		},
+		"depends": {
+			"acl": [ "luci-app-qmi-guard" ],
+			"uci": { "qmiguard": true }
+		}
+	}
+}
