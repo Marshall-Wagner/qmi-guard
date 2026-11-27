@@ -157,6 +157,14 @@ luci-app-qmi-guard/                optional web interface
   root/usr/share/rpcd/acl.d/       the only commands the page may run
 ```
 
+## Download
+
+Ready-made `.apk` files, with SHA256 checksums, are on the
+[latest release](https://github.com/Marshall-Wagner/qmi-guard/releases/latest).
+They work on any CPU and need firmware that uses `apk` packages (OpenWrt 25.x
+or newer). To build them yourself, or for older firmware that uses `.ipk`
+packages, see the next section.
+
 ## Build with the OpenWrt SDK (Ubuntu 26.10)
 
 1. On X-WRT, check which OpenWrt release it is based on:
@@ -193,9 +201,9 @@ luci-app-qmi-guard/                optional web interface
    scp -O qmi-guard-1.0.0-r4.apk root@192.168.15.1:/tmp/
    ```
    (`-O` is needed because OpenWrt's SSH server has no SFTP support.)
-2. Install it from an SSH session or the router's console. Your SDK signs with
-   its own key, which X-WRT does not trust, so the web UI's package upload may
-   refuse it:
+2. Install it from an SSH session or the router's console. The package is not
+   signed with a key X-WRT trusts, so the web UI's package upload may refuse
+   it:
    ```
    apk add --allow-untrusted /tmp/qmi-guard-1.0.0-r4.apk
    ```
@@ -209,7 +217,9 @@ from the system log, **Check again** and **Fix now** buttons, and the settings
 listed below. It is a separate package in the `luci-app-qmi-guard` folder, and
 it needs qmi-guard 1.0.0-r2 or newer.
 
-Build it in the same SDK, with qmi-guard also in `package/`:
+Download it from the same
+[release](https://github.com/Marshall-Wagner/qmi-guard/releases/latest), or
+build it in the same SDK, with qmi-guard also in `package/`:
 
 ```
 cp -r /path/to/repo/luci-app-qmi-guard package/
