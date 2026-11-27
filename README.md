@@ -145,6 +145,7 @@ Results go to the system log too: `logread -e qmi-guard`.
 ```
 README.md                          this file
 LICENSE                            MIT license (both packages)
+docs/web-page.png                  screenshot of the web interface
 qmi-guard/
   Makefile                         OpenWrt package definition
   files/qmi-guard                  the checker (installed to /usr/sbin)
@@ -216,6 +217,8 @@ interface. It shows the same report as `qmi-guard`, the recent qmi-guard lines
 from the system log, **Check again** and **Fix now** buttons, and the settings
 listed below. It is a separate package in the `luci-app-qmi-guard` folder, and
 it needs qmi-guard 1.0.0-r2 or newer.
+
+![The QMI Guard page under Network in the X-WRT web interface, showing a healthy report](docs/web-page.png)
 
 Download it from the same
 [release](https://github.com/Marshall-Wagner/qmi-guard/releases/latest), or

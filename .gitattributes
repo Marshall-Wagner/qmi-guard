@@ -2,3 +2,5 @@
 # scripts and Makefiles break on the router and in the OpenWrt SDK when they
 # have Windows (CRLF) line endings.
 * text=auto eol=lf
+# Images are binary: never convert or diff them as text.
+*.png binary
