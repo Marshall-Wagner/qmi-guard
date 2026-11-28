@@ -251,7 +251,7 @@ Tested on the router listed above (2026-11-27): the status report, the log,
    X-WRT runs in a virtual machine, take a snapshot or backup of it too.
 2. Upgrade.
 3. Reinstall the `.apk` files: qmi-guard, and luci-app-qmi-guard if you use
-   it (an upgrade does not keep added packages; `/etc/config/qmiguard` is
+   it (an upgrade does not keep added packages, but `/etc/config/qmiguard` is
    kept).
 4. Run `qmi-guard`. Every line should be `[ OK ]`.
 5. If anything says `[FAIL]`, run `qmi-guard fix` **over SSH from the LAN or on
