@@ -103,6 +103,11 @@ The modem's USB network mode is set with the AT command
 package is for, and `1` is ECM. Send `AT+QCFG="usbnet"` to see the current
 mode, and `AT+CFUN=1,1` to restart the modem after changing it.
 
+For the whole setup this package came from (choosing the modem, enclosure
+and antenna, the carrier plan and static IP, and getting peer-to-peer games
+working), see my
+[DIY 5G home internet guide](https://marshall-wagner.github.io/diy-5g-home-internet/).
+
 ## ModemManager
 
 If ModemManager is running, it can undo the fix. Each time the driver is
