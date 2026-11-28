@@ -43,25 +43,25 @@ ls -l /dev/cdc-wdm0                               # missing = no QMI control dev
 | Package | qmi-guard 1.0.0-r4 and luci-app-qmi-guard 1.0.0-r3 (`.apk`, built with the OpenWrt 26.10 SDK) |
 | Date | 2026-11-27 (check on r4; `fix` on r2, and its steps have not changed since) |
 
-The modem model and firmware don't matter for this bug; the driver and the
-connection do. `qmi_wwan_q` is Quectel's driver and only claims Quectel
+This bug comes from the driver and the USB connection, so the modem's
+model and firmware version don't change it. `qmi_wwan_q` is Quectel's driver and only claims Quectel
 modems, so modems from other makers aren't affected. QMI itself is Qualcomm's
 modem control protocol and also runs over PCIe, but `qmi_wwan` and
 `qmi_wwan_q` are USB drivers, so this bug only affects modems connected over
 USB, such as an M.2 modem in a USB adapter. In PCIe mode the modem uses a
 different driver (MHI), and this package doesn't apply.
 
-If you are building a USB setup with an RM520N, get the RM520N-GLAA: the GLAP
+If you are building a USB setup with an RM520N, get the RM520N-GLAA. The GLAP
 variant only works in PCIe mode, so it won't work in a USB adapter.
 
 Other OpenWrt-based firmware, such as ROOter, is untested. qmi-guard only
 helps where `qmi_wwan_q` claims the modem and the WAN fails as described
-above. If your WAN works with `qmi_wwan_q`, don't install qmi-guard: its boot
-service would move the modem to `qmi_wwan`. Its WAN checks and `fix` look for
-an interface with netifd's `qmi` protocol; if your firmware brings the modem
+above. If your WAN works with `qmi_wwan_q`, don't install qmi-guard, because its
+boot service would move the modem to `qmi_wwan`. Its WAN checks and `fix` look for
+an interface with netifd's `qmi` protocol. If your firmware brings the modem
 up another way, set `option interface` in `/etc/config/qmiguard` and try
 `qmi-guard fix` from the LAN first. Build with the SDK for your firmware's
-OpenWrt release: releases before 25.x use `.ipk` packages and `opkg install`
+OpenWrt release. Releases before 25.x use `.ipk` packages and `opkg install`
 instead of `.apk`.
 
 ## What is known and what is not
@@ -95,7 +95,7 @@ switching modes.
 If you don't have a static IP, ECM mode may be the better choice, and X-WRT
 supports it with its built-in interface settings (qmi-guard isn't needed
 then). On the tested setup, several indoor antennas kept a stable connection
-in ECM mode but kept dropping in QMI mode; QMI needed a better antenna with
+in ECM mode but kept dropping in QMI mode. QMI needed a better antenna with
 more gain to stay connected.
 
 The modem's USB network mode is set with the AT command
@@ -287,7 +287,7 @@ Tested on the router listed above (2026-11-27): the status report, the log,
   `/etc/modules.conf`, the only place OpenWrt's module loader reads blacklists
   from, and for an autoload entry in `/etc/modules.d/*`. The runtime checks
   (loaded, bound, device, WAN) are what matter most.
-- The data-session line needs `uqmi` and `timeout`; it is skipped without them.
+- The data-session line needs `uqmi` and `timeout`, and is skipped without them.
 - Before going on the router, it was tested on 2026-11-12 against simulated
   router states (healthy, broken after an upgrade, `fix`, boot service) under
   `dash`, with a BusyBox syntax check. For testing on the real router, see
